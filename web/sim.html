@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Parking | Gate simulator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="site-header">
+      <div class="brand-mark" aria-hidden="true">G</div>
+      <div>
+        <p class="eyebrow">DEVELOPMENT TOOL</p>
+        <h1>Gate simulator</h1>
+      </div>
+    </header>
+
+    <section class="panel">
+      <h2>Connection</h2>
+      <label for="device-key">Gate device key</label>
+      <input id="device-key" type="password" autocomplete="off" placeholder="Enter the emulator device key">
+      <label class="toggle-row"><input id="offline-mode" type="checkbox"> Simulate offline mode (do not call cloud)</label>
+      <p class="small muted">Development only. Do not publish the device key or this simulator as a public control panel.</p>
+    </section>
+
+    <div class="gate-grid">
+      <section class="panel gate-panel">
+        <p class="eyebrow">GATE 01</p>
+        <h2>Entry gate</h2>
+        <label for="entry-token">QR token</label>
+        <input id="entry-token" maxlength="24" autocomplete="off" placeholder="24-character token">
+        <button id="entry-scan" class="button button-primary">Scan entry QR</button>
+        <div id="entry-result" class="scan-result" role="status">Waiting for scan</div>
+      </section>
+      <section class="panel gate-panel">
+        <p class="eyebrow">GATE 02</p>
+        <h2>Exit gate</h2>
+        <label for="exit-token">QR token</label>
+        <input id="exit-token" maxlength="24" autocomplete="off" placeholder="24-character token">
+        <button id="exit-scan" class="button button-primary">Scan exit QR</button>
+        <div id="exit-result" class="scan-result" role="status">Waiting for scan</div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="log-heading"><h2>Scan log</h2><button id="clear-log" class="text-button">Clear log</button></div>
+      <ol id="scan-log" class="scan-log"><li>No scans yet.</li></ol>
+    </section>
+    <footer><a href="/">Visitor page</a><span>Local emulator tool</span></footer>
+  </main>
+  <style>
+    .gate-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 16px 0; }
+    .gate-panel h2 { margin-bottom: 2px; }
+    .gate-panel .button { margin-top: 16px; }
+    .scan-result { min-height: 76px; display: grid; align-content: center; margin-top: 15px; padding: 12px; border-radius: 9px; background: #f0f4f8; color: #486581; font-weight: 700; text-align: center; white-space: pre-wrap; }
+    .scan-result.open { background: #e5f6ed; color: #12633d; }
+    .scan-result.denied { background: #fff0ef; color: #a32118; }
+    .toggle-row { display: flex; align-items: center; gap: 9px; margin-top: 15px; font-weight: 600; }
+    .toggle-row input { width: 18px; min-height: 18px; }
+    .log-heading { display: flex; align-items: center; justify-content: space-between; }
+    .log-heading h2 { margin: 0; }
+    .scan-log { padding-left: 22px; color: #486581; font-size: 13px; }
+    .scan-log li { padding: 5px 0; overflow-wrap: anywhere; }
+    footer a { color: #1769aa; }
+    @media (max-width: 620px) { .gate-grid { grid-template-columns: 1fr; } }
+  </style>
+  <script type="module" src="sim.js"></script>
+</body>
+</html>

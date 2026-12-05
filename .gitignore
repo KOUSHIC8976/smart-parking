@@ -30,3 +30,10 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Docker local environment secrets
+/.env
+
+firebase-debug.log
+firestore-debug.log
+docker/emulator-data/

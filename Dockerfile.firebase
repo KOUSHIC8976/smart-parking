@@ -1,0 +1,20 @@
+
+FROM node:20-trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV FIREBASE_CLI_DISABLE_UPDATE_CHECK=true
+
+# Install Java 21 and Firebase CLI
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-21-jdk \
+    && npm install --global firebase-tools \
+    && rm -rf /var/lib/apt/lists/*
+
+# Configure Java
+ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+ENV PATH="${JAVA_HOME}/bin:${PATH}"
+
+WORKDIR /workspace
+
+# Verify installed runtimes
+RUN java -version && node --version && firebase --version

@@ -1,0 +1,18 @@
+# Build the Flutter employee application as a browser app.
+FROM ghcr.io/cirruslabs/flutter:stable AS build
+
+WORKDIR /app
+COPY app/ .
+
+# The supplied source contains lib/ and pubspec.yaml. Generate only the
+# Flutter web platform scaffolding inside the image, not on the host machine.
+RUN flutter create --platforms=web . \
+    && flutter pub get \
+    && flutter build web --release --dart-define=USE_FIREBASE_EMULATORS=true
+
+FROM nginx:1.27-alpine AS runtime
+COPY docker/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/build/web /usr/share/nginx/html
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1

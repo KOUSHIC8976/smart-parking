@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>Smart Parking | Visitor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="site-header">
+      <div class="brand-mark" aria-hidden="true">P</div>
+      <div>
+        <p class="eyebrow">SMART CLOUD-BASED PARKING</p>
+        <h1>Visitor parking</h1>
+      </div>
+    </header>
+
+    <section id="home-screen" class="panel screen">
+      <h2>Welcome</h2>
+      <p class="muted">Choose what you need to do.</p>
+      <div class="action-grid">
+        <button id="entry-button" class="button button-primary">Request entry</button>
+        <button id="exit-button" class="button button-secondary">Request exit</button>
+      </div>
+      <p class="small muted">You must verify your mobile number before requesting a QR code.</p>
+    </section>
+
+    <section id="details-screen" class="panel screen hidden">
+      <button class="back-button" data-back="home-screen">← Back</button>
+      <h2>Your details</h2>
+      <p class="muted">Enter the name and mobile number you want associated with this visit.</p>
+      <form id="details-form" novalidate>
+        <label for="visitor-name">Full name</label>
+        <input id="visitor-name" name="name" autocomplete="name" maxlength="80" required>
+        <label for="visitor-mobile">Mobile number</label>
+        <div class="phone-field"><span>+91</span><input id="visitor-mobile" name="mobile" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="10-digit number" required></div>
+        <p id="details-error" class="error" role="alert"></p>
+        <button class="button button-primary" type="submit">Continue to OTP</button>
+      </form>
+    </section>
+
+    <section id="otp-screen" class="panel screen hidden">
+      <button class="back-button" data-back="details-screen">← Back</button>
+      <h2>Verify your number</h2>
+      <p class="muted">Enter the six-digit code sent to <strong id="otp-phone-label"></strong>.</p>
+      <div id="recaptcha-container"></div>
+      <form id="otp-form" novalidate>
+        <label for="otp-code">Verification code</label>
+        <input id="otp-code" name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" required>
+        <p id="otp-error" class="error" role="alert"></p>
+        <button class="button button-primary" type="submit">Verify and continue</button>
+      </form>
+      <button id="resend-otp" class="text-button" type="button" disabled>Resend OTP (30s)</button>
+      <p class="small muted">During emulator development, the test OTP appears in the Firebase Emulator UI or terminal.</p>
+    </section>
+
+    <section id="qr-screen" class="panel screen hidden">
+      <h2 id="qr-title">Your QR code</h2>
+      <p id="qr-instructions" class="muted">Show this QR code at the gate.</p>
+      <div class="qr-frame"><canvas id="visitor-qr" aria-label="Parking QR code"></canvas></div>
+      <p class="countdown-label">QR expires in</p>
+      <p id="countdown" class="countdown">05:00</p>
+      <p id="qr-status" class="status-message" role="status"></p>
+      <p id="caution" class="caution">Park only in your allotted slot. Parking elsewhere may result in a fine.</p>
+      <button id="new-qr" class="button button-primary hidden" type="button">Get a new QR</button>
+      <button id="home-from-qr" class="text-button hidden" type="button">Return home</button>
+    </section>
+
+    <section id="message-screen" class="panel screen hidden">
+      <h2 id="message-title">Message</h2>
+      <p id="message-text" class="status-message" role="status"></p>
+      <button id="message-home" class="button button-primary" type="button">Return home</button>
+    </section>
+
+    <footer><span>Smart Parking</span><span>Visitor access</span></footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

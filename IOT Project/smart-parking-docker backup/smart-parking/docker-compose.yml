@@ -1,0 +1,42 @@
+services:
+  firebase:
+    build:
+      context: .
+      dockerfile: Dockerfile.firebase
+    container_name: smart-parking-firebase
+    working_dir: /workspace
+    environment:
+      GCLOUD_PROJECT: smart-parking-demo
+      GCP_PROJECT: smart-parking-demo
+      FIREBASE_CONFIG: '{"projectId":"smart-parking-demo"}'
+      GATE_DEVICE_KEY: ${GATE_DEVICE_KEY:-local-only-change-this-key}
+    command: >
+      sh -c "npm install --prefix cloud/functions &&
+      firebase emulators:start --project smart-parking-demo
+      --only auth,firestore,functions
+      --import=/workspace/.docker/emulator-data
+      --export-on-exit=/workspace/.docker/emulator-data"
+    volumes:
+      - .:/workspace
+      - firebase_functions_node_modules:/workspace/cloud/functions/node_modules
+      - ./docker/emulator-data:/workspace/.docker/emulator-data
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:5001:5001"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9099:9099"
+    restart: unless-stopped
+
+  employee-app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile.web
+    container_name: smart-parking-employee-app
+    depends_on:
+      - firebase
+    ports:
+      - "127.0.0.1:8081:80"
+    restart: unless-stopped
+
+volumes:
+  firebase_functions_node_modules:

@@ -1,0 +1,30 @@
+{
+  "functions": {
+    "source": "cloud/functions",
+    "runtime": "nodejs20"
+  },
+  "firestore": {
+    "rules": "cloud/firestore.rules",
+    "indexes": "cloud/firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "web",
+    "ignore": [
+      "firebase.json",
+      "firebase.production.json",
+      "**/.*",
+      "**/node_modules/**",
+      "sim.html",
+      "sim.js"
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        ]
+      }
+    ]
+  }
+}

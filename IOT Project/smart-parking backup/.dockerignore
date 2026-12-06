@@ -1,0 +1,16 @@
+.git
+.firebase
+**/node_modules
+**/.dart_tool
+**/build
+**/.gradle
+**/.idea
+**/.vscode
+**/.env
+**/config.h
+.docker/emulator-data
+
+docker/emulator-data
+firebase-debug.log
+firestore-debug.log
+/.env

@@ -39,6 +39,17 @@ const requestEntry = httpsCallable(functions, 'requestEntry');
 const requestExit = httpsCallable(functions, 'requestExit');
 const screens = ['home-screen', 'details-screen', 'otp-screen', 'qr-screen', 'message-screen'];
 const $ = (id) => document.getElementById(id);
+const PENDING_QR_KEY = 'smartParkingPendingQr';
+
+function clearPendingQr() {
+  sessionStorage.removeItem(PENDING_QR_KEY);
+}
+
+function setQrFrameVisible(visible) {
+  const frame = document.querySelector('.qr-frame');
+  if (frame) frame.classList.toggle('hidden', !visible);
+  $('visitor-qr').classList.toggle('hidden', !visible);
+}
 
 let selectedAction = 'entry';
 let pendingPhone = '';
@@ -151,9 +162,10 @@ function startVisitorListener(user) {
     const visitor = snapshot.data();
     if (selectedAction === 'entry' && visitor.status === 'active' && visitor.slotId) {
       clearTimers();
+      clearPendingQr();
       $('qr-title').textContent = 'Parking assigned';
       $('qr-instructions').textContent = `Your slot is ${visitor.slotId}.`;
-      $('visitor-qr').classList.add('hidden');
+      setQrFrameVisible(false);
       $('countdown').classList.add('hidden');
       $('countdown').previousElementSibling?.classList.add('hidden');
       $('qr-status').textContent = `Your slot: ${visitor.slotId}`;
@@ -164,7 +176,7 @@ function startVisitorListener(user) {
     } else if (visitor.status === 'none' && selectedAction === 'exit'
       && !$('qr-screen').classList.contains('hidden')) {
       clearTimers();
-      sessionStorage.removeItem('smartParkingPendingQr');
+      clearPendingQr();
       showMessage('Goodbye', 'Your parking session has ended.');
     }
   }, (error) => console.error('Visitor listener error:', error));
@@ -179,15 +191,17 @@ async function requestParkingQr(action) {
     return;
   }
   selectedAction = action;
-  sessionStorage.setItem('smartParkingPendingQr', JSON.stringify({
+  sessionStorage.setItem(PENDING_QR_KEY, JSON.stringify({
     token: result.qr,
     expiresAt: result.expiresAt,
     action,
+    phone: currentUser?.phoneNumber || pendingPhone,
   }));
   $('qr-title').textContent = action === 'entry' ? 'Entry QR code' : 'Exit QR code';
   $('qr-instructions').textContent = 'Show this QR code at the matching gate.';
   $('qr-status').textContent = '';
-  $('visitor-qr').classList.remove('hidden');
+  setQrFrameVisible(true);
+  $('visitor-qr').classList.remove('expired');
   $('countdown').classList.remove('hidden');
   $('countdown').previousElementSibling?.classList.remove('hidden');
   $('new-qr').classList.add('hidden');
@@ -218,7 +232,7 @@ function runCountdown(expiresAt) {
       $('visitor-qr').style.opacity = '0.25';
       $('qr-status').textContent = 'QR expired';
       $('new-qr').classList.remove('hidden');
-      sessionStorage.removeItem('smartParkingPendingQr');
+      clearPendingQr();
     }
   };
   update();
@@ -227,6 +241,7 @@ function runCountdown(expiresAt) {
 
 $('entry-button').addEventListener('click', () => {
   selectedAction = 'entry';
+  clearPendingQr();
   $('visitor-name').value = '';
   $('visitor-mobile').value = '';
   setError('details-error');
@@ -234,6 +249,7 @@ $('entry-button').addEventListener('click', () => {
 });
 $('exit-button').addEventListener('click', () => {
   selectedAction = 'exit';
+  clearPendingQr();
   $('visitor-name').value = '';
   $('visitor-mobile').value = '';
   setError('details-error');
@@ -284,9 +300,17 @@ $('otp-form').addEventListener('submit', async (event) => {
 });
 
 $('resend-otp').addEventListener('click', sendOtp);
-$('new-qr').addEventListener('click', () => requestParkingQr(selectedAction));
+$('new-qr').addEventListener('click', async () => {
+  try {
+    await requestParkingQr(selectedAction);
+  } catch (error) {
+    console.error(error);
+    showMessage('Request not completed', error.message || 'Please try again.');
+  }
+});
 $('home-from-qr').addEventListener('click', () => {
   clearTimers();
+  clearPendingQr();
   if (visitorUnsubscribe) visitorUnsubscribe();
   showScreen('home-screen');
 });
@@ -295,22 +319,28 @@ $('message-home').addEventListener('click', async () => {
   if (visitorUnsubscribe) visitorUnsubscribe();
   if (currentUser) await signOut(auth);
   currentUser = null;
-  sessionStorage.removeItem('smartParkingPendingQr');
+  clearPendingQr();
   showScreen('home-screen');
 });
 
 onAuthStateChanged(auth, async (user) => {
   currentUser = user;
   if (!user) return;
-  const saved = sessionStorage.getItem('smartParkingPendingQr');
+  const saved = sessionStorage.getItem(PENDING_QR_KEY);
   let pending = null;
   if (saved) {
     try {
-      pending = JSON.parse(saved);
-      selectedAction = pending.action === 'exit' ? 'exit' : 'entry';
+      const parsed = JSON.parse(saved);
+      if (parsed && parsed.phone && parsed.phone === user.phoneNumber) {
+        pending = parsed;
+        selectedAction = pending.action === 'exit' ? 'exit' : 'entry';
+      } else {
+        // Scope pending QR strictly to the signed-in visitor's phone number.
+        clearPendingQr();
+      }
     } catch (error) {
       console.warn('Could not parse pending QR session:', error);
-      sessionStorage.removeItem('smartParkingPendingQr');
+      clearPendingQr();
     }
   }
   startVisitorListener(user);
@@ -318,16 +348,25 @@ onAuthStateChanged(auth, async (user) => {
   try {
     if (new Date(pending.expiresAt).getTime() > Date.now()) {
       $('qr-title').textContent = selectedAction === 'entry' ? 'Entry QR code' : 'Exit QR code';
+      $('qr-instructions').textContent = 'Show this QR code at the matching gate.';
+      $('qr-status').textContent = '';
+      setQrFrameVisible(true);
+      $('visitor-qr').classList.remove('expired');
+      $('visitor-qr').style.opacity = '1';
+      $('countdown').classList.remove('hidden');
+      $('countdown').previousElementSibling?.classList.remove('hidden');
+      $('new-qr').classList.add('hidden');
+      $('home-from-qr').classList.add('hidden');
       await QRCode.toCanvas($('visitor-qr'), pending.token, {
         width: 250, margin: 1, errorCorrectionLevel: 'L',
       });
       showScreen('qr-screen');
       runCountdown(pending.expiresAt);
     } else {
-      sessionStorage.removeItem('smartParkingPendingQr');
+      clearPendingQr();
     }
   } catch (error) {
     console.warn('Could not restore pending QR:', error);
-    sessionStorage.removeItem('smartParkingPendingQr');
+    clearPendingQr();
   }
 });

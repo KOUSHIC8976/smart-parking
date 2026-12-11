@@ -35,8 +35,23 @@ There are ten slots: `A1` to `A5` on floor 1 and `B1` to `B5` on floor 2. Alloca
 | `requestEntry` | Callable | Visitor website / employee app | No client identity fields; identity from Firebase login | `{ok:true, qr:"<token>", expiresAt:"<ISO time>"}` |
 | `requestExit` | Callable | Visitor website / employee app | No client identity fields; identity from Firebase login | `{ok:true, qr:"<token>", expiresAt:"<ISO time>"}` |
 | `gateScan` | HTTPS POST | ESP32-CAM / gate simulator | Header `X-Device-Key`; body `{gate:"entry"|"exit", qr:"<token>"}` | `{ok:true, open:true, slot:"A3", message:"Welcome/caution"}` |
+| `cleanup` | Scheduled (`every 24 hours`, `Asia/Kolkata`) | Cloud Scheduler / Emulator | None | Deletes expired inactive visitors, prunes abandoned post-OTP visitors (`deleteAfter == null`, older than 24 hours), and marks overdue `unused` QR tokens `expired` |
 
 Failure responses use `{ok:false, open:false, message:"<text>"}`. Callable function failures are returned in the same structured shape so clients can show the message.
+
+### Last-slot priority & non-cancellation
+
+- **Employee priority on simultaneous last-slot tie**: When effective free capacity equals `1` (`freeSlots - pendingReservations === 1`), an `employee` request wins over a `visitor` request arriving in the same simultaneous timestamp window (same second).
+- **Same-type FCFS**: Competing requests from the same user type (`employee` vs. `employee` or `visitor` vs. `visitor`) follow strict first-come-first-served order.
+- **Non-cancellation**: Once a valid unexpired QR token (entry or exit, employee or visitor) has been issued—including one securing the final slot—it is never cancelled or revoked by a later request.
+
+### Daily scheduled cleanup
+
+- Runs every 24 hours (`Asia/Kolkata`) in region `asia-south1`.
+- Never deletes a visitor record whose `status === 'active'`.
+- Deletes inactive visitor documents whose `deleteAfter <= now`.
+- Deletes abandoned post-OTP inactive visitor profiles where `deleteAfter` is `null` and the document is older than 24 hours.
+- Marks overdue `unused` `qrTokens` (`expiresAt <= now`) as `status: 'expired'`.
 
 ## Exact user-facing messages
 

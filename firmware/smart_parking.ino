@@ -23,7 +23,10 @@
 #endif
 
 ESP32QRCodeReader qrReader(CAMERA_MODEL_AI_THINKER);
+#if defined(LCD_I2C_ADDRESS) && (LCD_I2C_ADDRESS >= 0)
 LiquidCrystal_I2C lcd(LCD_I2C_ADDRESS, LCD_COLUMNS, LCD_ROWS);
+#endif
+bool lcdReady = false;
 Servo gateServo;
 
 // QR reader runs on its own FreeRTOS task. A one-element queue keeps the main
@@ -50,14 +53,25 @@ GateState gateState = Idle;
 unsigned long stateStartedAt = 0;
 bool online = false;
 bool offlineShown = false;
+bool vehicleBeamBroken = false;
+
+// Non-blocking Wi-Fi reconnect backoff schedule (1, 2, 4, 8, 16, 30 seconds).
+const unsigned long WIFI_BACKOFF_MS[] = {1000, 2000, 4000, 8000, 16000, 30000};
+const size_t WIFI_BACKOFF_COUNT = sizeof(WIFI_BACKOFF_MS) / sizeof(WIFI_BACKOFF_MS[0]);
+size_t wifiBackoffIndex = 0;
+unsigned long nextWifiRetryAt = 0;
+bool wifiRetryArmed = false;
 
 void showLCD(const String &line1, const String &line2) {
   Serial.printf("LCD: %-16s | %-16s\n", line1.c_str(), line2.c_str());
+#if defined(LCD_I2C_ADDRESS) && (LCD_I2C_ADDRESS >= 0)
+  if (!lcdReady) return;
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print(line1.substring(0, LCD_COLUMNS));
   lcd.setCursor(0, 1);
   lcd.print(line2.substring(0, LCD_COLUMNS));
+#endif
 }
 
 void beep(unsigned int frequency = 1800, unsigned int durationMs = 120) {
@@ -79,51 +93,80 @@ void closeBarrier() {
   Serial.println("BARRIER: CLOSED command");
 }
 
-bool vehiclePassed() {
-  // Configure the sensor as active LOW when wiring is finalized. Until then,
-  // the 10-second safety timeout closes the barrier automatically.
-  if (VEHICLE_SENSOR_PIN < 0) return false;
-  return digitalRead(VEHICLE_SENSOR_PIN) == LOW;
+void resetVehicleSensorState() {
+  vehicleBeamBroken = false;
 }
 
-bool connectWifi() {
+void flushQrQueue() {
+  if (qrQueue != nullptr) {
+    xQueueReset(qrQueue);
+  }
+}
+
+bool vehiclePassed() {
+  // Active-LOW IR sensor: wait for beam-break (HIGH -> LOW) followed by
+  // beam-clear (LOW -> HIGH) so the barrier closes only after the vehicle
+  // clears the sensor. Until VEHICLE_SENSOR_PIN is wired, return false so
+  // VEHICLE_WAIT_MS (10s) closes the barrier automatically.
+  if (VEHICLE_SENSOR_PIN < 0) return false;
+  const bool beamBlocked = (digitalRead(VEHICLE_SENSOR_PIN) == LOW);
+  if (beamBlocked) {
+    vehicleBeamBroken = true;
+    return false;
+  }
+  if (vehicleBeamBroken) {
+    vehicleBeamBroken = false;
+    return true;
+  }
+  return false;
+}
+
+bool maintainWifi() {
   if (WiFi.status() == WL_CONNECTED) {
-    online = true;
-    offlineShown = false;
+    if (!online) {
+      online = true;
+      offlineShown = false;
+      wifiRetryArmed = false;
+      wifiBackoffIndex = 0;
+      Serial.print("Wi-Fi connected. IP: ");
+      Serial.println(WiFi.localIP());
+      if (gateState == Idle) {
+        showLCD("Online", "Gate ready");
+      }
+      beep(2200, 80);
+    }
     return true;
   }
 
   online = false;
-  showLCD("Offline", "Reconnecting...");
-  closeBarrier();
 
-  const unsigned long waits[] = {1000, 2000, 4000, 8000, 16000, 30000};
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  for (unsigned int i = 0; i < sizeof(waits) / sizeof(waits[0]); i++) {
-    const unsigned long started = millis();
-    while (millis() - started < waits[i]) {
-      if (WiFi.status() == WL_CONNECTED) {
-        online = true;
-        offlineShown = false;
-        Serial.print("Wi-Fi connected. IP: ");
-        Serial.println(WiFi.localIP());
-        showLCD("Online", "Gate ready");
-        beep(2200, 80);
-        return true;
-      }
-      delay(100);
+  // Never abruptly drop the barrier while a vehicle is actively transiting.
+  if (gateState == Idle) {
+    closeBarrier();
+    if (!offlineShown) {
+      showLCD("Offline", "Reconnecting...");
+      beep(500, 350);
+      offlineShown = true;
     }
-    Serial.printf("Wi-Fi retry wait %lu ms completed\n", waits[i]);
   }
 
-  online = false;
-  if (!offlineShown) {
-    showLCD("Offline", "Barrier locked");
-    beep(500, 350);
-    offlineShown = true;
+  const unsigned long now = millis();
+  if (!wifiRetryArmed || (long)(now - nextWifiRetryAt) >= 0) {
+    const unsigned long waitMs = WIFI_BACKOFF_MS[wifiBackoffIndex];
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect(false);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    Serial.printf("Wi-Fi reconnect attempt (next backoff %lu ms)\n", waitMs);
+    nextWifiRetryAt = now + waitMs;
+    wifiRetryArmed = true;
+
+    if (wifiBackoffIndex + 1 < WIFI_BACKOFF_COUNT) {
+      wifiBackoffIndex++;
+    } else if (gateState == Idle) {
+      showLCD("Offline", "Barrier locked");
+    }
   }
+
   return false;
 }
 
@@ -236,9 +279,18 @@ void setup() {
     gateServo.attach(SERVO_PIN, 500, 2400);
   }
 
-  Wire.begin();
-  lcd.init();
-  lcd.backlight();
+#if defined(LCD_I2C_ADDRESS) && (LCD_I2C_ADDRESS >= 0)
+  if (I2C_SDA_PIN >= 0 && I2C_SCL_PIN >= 0) {
+    Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
+    lcd.init();
+    lcd.backlight();
+    lcdReady = true;
+  } else {
+    Serial.println("LCD skipped: configure I2C_SDA_PIN and I2C_SCL_PIN in pins.h");
+  }
+#else
+  Serial.println("LCD disabled (LCD_I2C_ADDRESS < 0)");
+#endif
   closeBarrier();
   showLCD("Starting", "QR reader...");
 
@@ -253,18 +305,13 @@ void setup() {
   qrReader.beginOnCore(1);
   xTaskCreate(qrReaderTask, "qrReaderTask", 4 * 1024, nullptr, 4, nullptr);
 
-  connectWifi();
   gateState = Idle;
+  maintainWifi();
   showLCD("Gate ready", online ? "Scan your QR" : "Offline");
 }
 
 void loop() {
-  if (WiFi.status() != WL_CONNECTED) {
-    online = false;
-    connectWifi();
-  } else {
-    online = true;
-  }
+  maintainWifi();
 
   if (gateState == Idle) {
     char scannedToken[25] = {0};
@@ -289,6 +336,7 @@ void loop() {
           showLCD("Access granted", reply.slot.length() ? reply.slot : "Proceed");
           beep(2400, 100);
           openBarrier();
+          resetVehicleSensorState();
           gateState = WaitingForVehicle;
           stateStartedAt = millis();
         } else {
@@ -305,6 +353,8 @@ void loop() {
     }
   } else if (gateState == Closing) {
     closeBarrier();
+    resetVehicleSensorState();
+    flushQrQueue();
     showLCD("Gate closed", "Ready for QR");
     gateState = Idle;
   }

@@ -1,9 +1,11 @@
-import { firebaseConfig } from './firebase-config.js';
+import { firebaseConfig, useEmulators, emulatorPorts } from './firebase-config.js';
 
 const $ = (id) => document.getElementById(id);
 const projectId = firebaseConfig.projectId;
 const host = window.location.hostname || '127.0.0.1';
-const endpoint = `${window.location.protocol}//${host}:5001/${projectId}/asia-south1/gateScan`;
+const endpoint = useEmulators
+  ? `${window.location.protocol}//${host}:${emulatorPorts.functions}/${projectId}/asia-south1/gateScan`
+  : `https://asia-south1-${projectId}.cloudfunctions.net/gateScan`;
 
 function addLog(message) {
   const list = $('scan-log');

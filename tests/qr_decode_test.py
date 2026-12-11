@@ -24,7 +24,7 @@ def main() -> None:
         raise SystemExit('Could not open webcam. Check --camera index and permissions.')
 
     detector = cv2.QRCodeDetector()
-    decoded = ''
+    latched_decoded = ''
     print('Hold the QR on the phone screen in front of the camera.')
     print('Press q to finish this measurement.')
 
@@ -33,14 +33,16 @@ def main() -> None:
         if not ok:
             print('Camera frame unavailable.')
             break
-        decoded, points, _ = detector.detectAndDecode(frame)
+        frame_decoded, points, _ = detector.detectAndDecode(frame)
+        if frame_decoded:
+            latched_decoded = frame_decoded
         if points is not None:
             points = points.astype(int).reshape(-1, 2)
             for index in range(len(points)):
                 cv2.line(frame, tuple(points[index]), tuple(points[(index + 1) % len(points)]), (0, 200, 0), 2)
-        label = 'DECODED' if decoded else 'Scanning...'
+        label = 'DECODED' if latched_decoded else 'Scanning...'
         cv2.putText(frame, label, (15, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
-                    (0, 180, 0) if decoded else (0, 0, 220), 2)
+                    (0, 180, 0) if latched_decoded else (0, 0, 220), 2)
         cv2.imshow('Smart Parking QR test', frame)
         if cv2.waitKey(1) & 0xFF == ord('q'):
             break
@@ -55,8 +57,8 @@ def main() -> None:
         if new_file:
             writer.writerow(['timestamp', 'distance_cm', 'phone_brightness_percent', 'decoded', 'payload'])
         writer.writerow([datetime.now().isoformat(timespec='seconds'), args.distance_cm,
-                         args.brightness, bool(decoded), decoded])
-    print(f"Result: {'PASS' if decoded else 'FAIL'}; appended to {output}")
+                         args.brightness, bool(latched_decoded), latched_decoded])
+    print(f"Result: {'PASS' if latched_decoded else 'FAIL'}; appended to {output}")
 
 
 if __name__ == '__main__':

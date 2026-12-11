@@ -11,8 +11,75 @@ const REGION = 'asia-south1';
 const SLOT_ORDER = ['A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5'];
 const DEFAULT_QR_MINUTES = 5;
 const DEFAULT_RETENTION_DAYS = 30;
+const LAST_SLOT_TIE_WINDOW_MS = 1000;
+const ABANDONED_VISITOR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const CAUTION_TEMPLATE = (slot) =>
   `Park only in slot ${slot}. Parking elsewhere may result in a fine.`;
+
+// Last-slot coordination state:
+// - Employee and visitor chains preserve strict FIFO/FCFS among same-type requests.
+// - When effective free capacity equals 1, visitors briefly yield for
+//   LAST_SLOT_TIE_WINDOW_MS so a simultaneous employee request arriving in the
+//   same second wins without ever cancelling an already-issued QR token.
+let employeeLastSlotChain = Promise.resolve();
+let visitorLastSlotChain = Promise.resolve();
+let activeEmployeePriorityCount = 0;
+const visitorPriorityWaiters = new Set();
+
+function notifyVisitorWaiters() {
+  for (const wake of visitorPriorityWaiters) wake();
+  visitorPriorityWaiters.clear();
+}
+
+function waitForEmployeeTieWindow(ms) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      visitorPriorityWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    visitorPriorityWaiters.add(finish);
+  });
+}
+
+async function runSerializedEmployee(fn) {
+  activeEmployeePriorityCount += 1;
+  const prevTurn = employeeLastSlotChain;
+  let releaseTurn;
+  employeeLastSlotChain = new Promise((resolve) => { releaseTurn = resolve; });
+  try {
+    await prevTurn;
+    return await fn();
+  } finally {
+    activeEmployeePriorityCount -= 1;
+    releaseTurn();
+    notifyVisitorWaiters();
+  }
+}
+
+async function runSerializedVisitorLastSlot(arrivedAt, fn) {
+  const prevTurn = visitorLastSlotChain;
+  let releaseTurn;
+  visitorLastSlotChain = new Promise((resolve) => { releaseTurn = resolve; });
+  try {
+    await prevTurn;
+    const remainingWait = (arrivedAt + LAST_SLOT_TIE_WINDOW_MS) - Date.now();
+    if (remainingWait > 0 && activeEmployeePriorityCount === 0) {
+      await waitForEmployeeTieWindow(remainingWait);
+    }
+    if (activeEmployeePriorityCount > 0) {
+      await employeeLastSlotChain;
+    }
+    return await fn();
+  } finally {
+    releaseTurn();
+  }
+}
 
 function failure(message) {
   return { ok: false, open: false, message };
@@ -76,82 +143,156 @@ function makeQrToken(owner, type, qrMinutes, now) {
   };
 }
 
+async function executeEntryTransaction(owner) {
+  const now = Timestamp.now();
+  const settingsRef = db.collection('settings').doc('main');
+
+  return db.runTransaction(async (tx) => {
+    // This shared settings document serializes capacity reservations. Every
+    // entry reservation and gate allocation touches it to avoid overselling
+    // the last available parking slot. Already-issued unexpired QR tokens are
+    // never cancelled or revoked.
+    const [settingsSnap, slotsSnap, tokensSnap, ownerSnap] = await Promise.all([
+      tx.get(settingsRef),
+      tx.get(db.collection('slots')),
+      tx.get(db.collection('qrTokens').where('status', '==', 'unused')),
+      tx.get(owner.ref),
+    ]);
+
+    if (!ownerSnap.exists) return failure('Profile not found');
+    if (ownerSnap.get('status') === 'active') {
+      return failure('You already have active parking');
+    }
+
+    const settings = settingsSnap.exists ? settingsSnap.data() : {};
+    const qrMinutes = Number(settings.qrMinutes) || DEFAULT_QR_MINUTES;
+    const retentionDays = Number(settings.retentionDays) || DEFAULT_RETENTION_DAYS;
+    const pendingEntryTokens = tokensSnap.docs.filter((doc) => {
+      const tokenData = doc.data();
+      return tokenData.type === 'entry'
+        && tokenData.status === 'unused'
+        && tokenData.ownerType === owner.ownerType
+        && tokenData.ownerId === owner.ownerId
+        && tokenData.expiresAt
+        && tokenData.expiresAt.toMillis() > now.toMillis();
+    });
+    if (pendingEntryTokens.length > 0) {
+      return failure('An entry QR is already active. Use it or wait for it to expire.');
+    }
+
+    const freeSlots = slotsSnap.docs.filter((doc) => doc.get('status') === 'free').length;
+    const pendingReservations = tokensSnap.docs.filter((doc) => {
+      const tokenData = doc.data();
+      return tokenData.type === 'entry'
+        && tokenData.status === 'unused'
+        && tokenData.expiresAt
+        && tokenData.expiresAt.toMillis() > now.toMillis();
+    }).length;
+    const effectiveFree = freeSlots - pendingReservations;
+
+    if (effectiveFree <= 0) {
+      return failure('All parking slots are full');
+    }
+
+    const qr = makeQrToken(owner, 'entry', qrMinutes, now);
+    tx.create(qr.ref, qr.data);
+    if (owner.ownerType === 'visitor') {
+      // Keep an uncompleted visitor request eligible for the retention cleanup,
+      // but a successful entry scan clears this temporary deadline.
+      tx.update(owner.ref, {
+        deleteAfter: Timestamp.fromMillis(
+          now.toMillis() + retentionDays * 24 * 60 * 60 * 1000,
+        ),
+      });
+    }
+    const settingsUpdate = {
+      qrMinutes,
+      retentionDays,
+      lastReservationAt: now,
+    };
+    if (owner.ownerType === 'employee' && effectiveFree === 1) {
+      settingsUpdate.lastEmployeePriorityAt = now;
+    }
+    tx.set(settingsRef, settingsUpdate, { merge: true });
+
+    return {
+      ok: true,
+      qr: qr.token,
+      expiresAt: timestampToIso(qr.expiresAt),
+    };
+  });
+}
+
+async function inspectVisitorPrecheck(owner) {
+  const now = Timestamp.now();
+  const [slotsSnap, tokensSnap, ownerSnap] = await Promise.all([
+    db.collection('slots').get(),
+    db.collection('qrTokens').where('status', '==', 'unused').get(),
+    owner.ref.get(),
+  ]);
+
+  if (!ownerSnap.exists) return { immediateFailure: failure('Profile not found') };
+  if (ownerSnap.get('status') === 'active') {
+    return { immediateFailure: failure('You already have active parking') };
+  }
+
+  const hasPendingOwn = tokensSnap.docs.some((doc) => {
+    const tokenData = doc.data();
+    return tokenData.type === 'entry'
+      && tokenData.status === 'unused'
+      && tokenData.ownerType === owner.ownerType
+      && tokenData.ownerId === owner.ownerId
+      && tokenData.expiresAt
+      && tokenData.expiresAt.toMillis() > now.toMillis();
+  });
+  if (hasPendingOwn) {
+    return {
+      immediateFailure: failure(
+        'An entry QR is already active. Use it or wait for it to expire.',
+      ),
+    };
+  }
+
+  const freeSlots = slotsSnap.docs.filter((doc) => doc.get('status') === 'free').length;
+  const pendingReservations = tokensSnap.docs.filter((doc) => {
+    const tokenData = doc.data();
+    return tokenData.type === 'entry'
+      && tokenData.status === 'unused'
+      && tokenData.expiresAt
+      && tokenData.expiresAt.toMillis() > now.toMillis();
+  }).length;
+  const effectiveFree = freeSlots - pendingReservations;
+  if (effectiveFree <= 0) {
+    return { immediateFailure: failure('All parking slots are full') };
+  }
+  return { effectiveFree };
+}
+
 async function createEntryToken(data, context) {
   const owner = ownerFromContext(context);
   if (!owner) return failure('Authentication required');
 
-  const now = Timestamp.now();
-  const settingsRef = db.collection('settings').doc('main');
-
+  const arrivedAt = Date.now();
   try {
-    const result = await db.runTransaction(async (tx) => {
-      // This shared settings document serializes capacity reservations. Every
-      // entry reservation and gate allocation touches it to avoid overselling
-      // the last available parking slot.
-      const [settingsSnap, slotsSnap, tokensSnap, ownerSnap] = await Promise.all([
-        tx.get(settingsRef),
-        tx.get(db.collection('slots')),
-        tx.get(db.collection('qrTokens').where('status', '==', 'unused')),
-        tx.get(owner.ref),
-      ]);
+    if (owner.ownerType === 'employee') {
+      // Employees never yield to visitors on the final slot, and concurrent
+      // employee requests serialize in arrival order (FCFS).
+      return await runSerializedEmployee(() => executeEntryTransaction(owner));
+    }
 
-      if (!ownerSnap.exists) return failure('Profile not found');
-      if (ownerSnap.get('status') === 'active') {
-        return failure('You already have active parking');
-      }
+    // Fast precheck for visitors: fail immediately on invalid/full/duplicate
+    // states, and only enter the last-slot tie-break window when effectiveFree === 1.
+    const precheck = await inspectVisitorPrecheck(owner);
+    if (precheck.immediateFailure) return precheck.immediateFailure;
 
-      const settings = settingsSnap.exists ? settingsSnap.data() : {};
-      const qrMinutes = Number(settings.qrMinutes) || DEFAULT_QR_MINUTES;
-      const retentionDays = Number(settings.retentionDays) || DEFAULT_RETENTION_DAYS;
-      const pendingEntryTokens = tokensSnap.docs.filter((doc) => {
-        const tokenData = doc.data();
-        return tokenData.type === 'entry'
-          && tokenData.status === 'unused'
-          && tokenData.ownerType === owner.ownerType
-          && tokenData.ownerId === owner.ownerId
-          && tokenData.expiresAt
-          && tokenData.expiresAt.toMillis() > now.toMillis();
-      });
-      if (pendingEntryTokens.length > 0) {
-        return failure('An entry QR is already active. Use it or wait for it to expire.');
-      }
-      const freeSlots = slotsSnap.docs.filter((doc) => doc.get('status') === 'free').length;
-      const pendingReservations = tokensSnap.docs.filter((doc) => {
-        const tokenData = doc.data();
-        return tokenData.type === 'entry'
-          && tokenData.status === 'unused'
-          && tokenData.expiresAt
-          && tokenData.expiresAt.toMillis() > now.toMillis();
-      }).length;
+    if (precheck.effectiveFree === 1) {
+      return await runSerializedVisitorLastSlot(
+        arrivedAt,
+        () => executeEntryTransaction(owner),
+      );
+    }
 
-      if (freeSlots - pendingReservations <= 0) {
-        return failure('All parking slots are full');
-      }
-
-      const qr = makeQrToken(owner, 'entry', qrMinutes, now);
-      tx.create(qr.ref, qr.data);
-      if (owner.ownerType === 'visitor') {
-        // Keep an uncompleted visitor request eligible for the retention cleanup,
-        // but a successful entry scan clears this temporary deadline.
-        tx.update(owner.ref, {
-          deleteAfter: Timestamp.fromMillis(
-            now.toMillis() + retentionDays * 24 * 60 * 60 * 1000,
-          ),
-        });
-      }
-      tx.set(settingsRef, {
-        qrMinutes,
-        retentionDays,
-        lastReservationAt: now,
-      }, { merge: true });
-
-      return {
-        ok: true,
-        qr: qr.token,
-        expiresAt: timestampToIso(qr.expiresAt),
-      };
-    });
-    return result;
+    return await executeEntryTransaction(owner);
   } catch (error) {
     console.error('requestEntry failed:', error);
     return failure('Unable to request entry. Please try again.');
@@ -395,41 +536,62 @@ exports.gateScan = functions.region(REGION).https.onRequest(async (req, res) => 
   }
 });
 
+async function runCleanupNow() {
+  const now = Timestamp.now();
+  const [visitorsSnap, tokensSnap] = await Promise.all([
+    db.collection('visitors').get(),
+    db.collection('qrTokens').get(),
+  ]);
+
+  const operations = [];
+  for (const visitorDoc of visitorsSnap.docs) {
+    // Defensive guard: never delete a visitor with an active parking session.
+    if (visitorDoc.get('status') === 'active') continue;
+
+    const deleteAfter = visitorDoc.get('deleteAfter');
+    if (deleteAfter && typeof deleteAfter.toMillis === 'function') {
+      if (deleteAfter.toMillis() <= now.toMillis()) {
+        operations.push({ type: 'delete', ref: visitorDoc.ref });
+      }
+      continue;
+    }
+
+    // Clean up abandoned post-OTP visitor profiles where deleteAfter is null
+    // and the inactive profile is older than 24 hours.
+    const explicitCreatedAt = visitorDoc.get('createdAt');
+    const referenceTime = (explicitCreatedAt && typeof explicitCreatedAt.toMillis === 'function')
+      ? explicitCreatedAt
+      : (visitorDoc.updateTime || visitorDoc.createTime);
+    if (referenceTime && now.toMillis() - referenceTime.toMillis() >= ABANDONED_VISITOR_MAX_AGE_MS) {
+      operations.push({ type: 'delete', ref: visitorDoc.ref });
+    }
+  }
+  for (const tokenDoc of tokensSnap.docs) {
+    const token = tokenDoc.data();
+    if (token.status === 'unused' && token.expiresAt
+      && token.expiresAt.toMillis() <= now.toMillis()) {
+      operations.push({ type: 'expire', ref: tokenDoc.ref });
+    }
+  }
+
+  let processed = 0;
+  for (let i = 0; i < operations.length; i += 450) {
+    const batch = db.batch();
+    for (const operation of operations.slice(i, i + 450)) {
+      if (operation.type === 'delete') batch.delete(operation.ref);
+      else batch.update(operation.ref, { status: 'expired' });
+    }
+    await batch.commit();
+    processed += Math.min(450, operations.length - i);
+  }
+  console.log(`cleanup completed: ${processed} records processed`);
+  return { processed };
+}
+
 exports.cleanup = functions.region(REGION).pubsub
   .schedule('every 24 hours')
   .timeZone('Asia/Kolkata')
   .onRun(async () => {
-    const now = Timestamp.now();
-    const [visitorsSnap, tokensSnap] = await Promise.all([
-      db.collection('visitors').get(),
-      db.collection('qrTokens').get(),
-    ]);
-
-    const operations = [];
-    for (const visitorDoc of visitorsSnap.docs) {
-      const deleteAfter = visitorDoc.get('deleteAfter');
-      if (deleteAfter && deleteAfter.toMillis() <= now.toMillis()) {
-        operations.push({ type: 'delete', ref: visitorDoc.ref });
-      }
-    }
-    for (const tokenDoc of tokensSnap.docs) {
-      const token = tokenDoc.data();
-      if (token.status === 'unused' && token.expiresAt
-        && token.expiresAt.toMillis() <= now.toMillis()) {
-        operations.push({ type: 'expire', ref: tokenDoc.ref });
-      }
-    }
-
-    let processed = 0;
-    for (let i = 0; i < operations.length; i += 450) {
-      const batch = db.batch();
-      for (const operation of operations.slice(i, i + 450)) {
-        if (operation.type === 'delete') batch.delete(operation.ref);
-        else batch.update(operation.ref, { status: 'expired' });
-      }
-      await batch.commit();
-      processed += Math.min(450, operations.length - i);
-    }
-    console.log(`cleanup completed: ${processed} records processed`);
+    await runCleanupNow();
     return null;
   });

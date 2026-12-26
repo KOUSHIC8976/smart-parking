@@ -44,7 +44,7 @@ bool servoReady = false;
 bool expanderReady = false;
 bool wifiWasConnected = false;
 
-uint8_t pcfOutputLatch = (1U << PCF_IR_BIT); // quasi-bidirectional input must be HIGH
+uint8_t pcfOutputLatch = (1U << PCF_IR_BIT) | (1U << PCF_STATUS_LED_BIT); // IR released HIGH; active-low LED off
 bool vehicleBeamBroken = false;
 bool stableBeamBroken = false;
 bool lastRawBeamBroken = false;

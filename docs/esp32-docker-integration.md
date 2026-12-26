@@ -66,8 +66,9 @@ second esp_camera_fb_get() loop.
 The current mapping is a proposal based on the project list/photo:
 - GPIO13 SDA, GPIO14 SCL; these are microSD pins on AI Thinker ESP32-CAM.
   Do not use the microSD socket at the same time.
-- PCF8574-compatible I2C expander 0x26; P0 = IR input, P1 = active buzzer
-  transistor control, P2 = status LED.
+- PCF8574-compatible I2C expander 0x26; P0 = IR input and P2 = active-low
+  status LED. GPIO4 drives the BC547B buzzer transistor through a base resistor;
+  GPIO4 also controls the onboard flash LED, so it may blink during beeps.
 - 16x2 LCD backpack at 0x27.
 - GPIO2 = SG90 signal. GPIO2 is a strapping pin; disconnect servo signal while
   flashing and ensure the servo driver does not force it HIGH at reset.

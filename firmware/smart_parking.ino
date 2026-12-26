@@ -135,8 +135,12 @@ bool openBarrier() {
     Serial.println("BARRIER: OPEN denied locally; servo/expander not ready");
     return false;
   }
+  // Confirm the expander write before actuating the barrier.
+  if (!setExpanderBit(PCF_STATUS_LED_BIT, true)) {
+    Serial.println("BARRIER: OPEN denied; status/IR expander write failed");
+    return false;
+  }
   gateServo.write(SERVO_OPEN_ANGLE);
-  setExpanderBit(PCF_STATUS_LED_BIT, true);
   Serial.println("BARRIER: OPEN");
   return true;
 }

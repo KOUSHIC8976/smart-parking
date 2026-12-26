@@ -29,8 +29,10 @@ closes the barrier if passage detection does not complete.
 
 See `pins.h` and `../docs/esp32-docker-integration.md`.
 The current proposed wiring uses I2C on GPIO13/14, LCD address 0x27,
-PCF8574-compatible expander address 0x26 and servo PWM on GPIO2.
-GPIO13/14 overlap the microSD interface. GPIO2 is a boot strap pin.
+PCF8574-compatible expander address 0x26, servo PWM on GPIO2 and buzzer
+transistor control on GPIO4. PCF8574 P0 is the IR input and P2 is an
+active-low status LED output. GPIO13/14 overlap the microSD interface.
+GPIO2 is a boot strap pin; GPIO4 also controls the onboard flash LED.
 Do not connect the SD card. Disconnect the servo signal during flashing and
 check it does not pull GPIO2 HIGH during reset.
 

@@ -33,7 +33,7 @@ async function scan(gate) {
     addLog(`${gate.toUpperCase()}: Invalid QR format`);
     return;
   }
-  const key = $(`${gate}-device-key`).value.trim();
+  const key = $('device-key').value.trim();
   if (!key) {
     resultBox.textContent = 'DENIED\nEnter the device key';
     resultBox.classList.add('denied');

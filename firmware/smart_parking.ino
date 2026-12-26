@@ -75,6 +75,14 @@ bool setExpanderBit(uint8_t bit, bool high) {
   return writeExpander();
 }
 
+bool setStatusLed(bool on) {
+#if STATUS_LED_ACTIVE_LOW
+  return setExpanderBit(PCF_STATUS_LED_BIT, !on);
+#else
+  return setExpanderBit(PCF_STATUS_LED_BIT, on);
+#endif
+}
+
 bool readVehicleSensor(bool &beamBroken) {
   if (!expanderReady) return false;
 
@@ -112,21 +120,21 @@ void showLCD(const String &line1, const String &line2) {
 }
 
 void beep(unsigned int count = 1, unsigned int onMs = 90, unsigned int offMs = 80) {
-  if (!expanderReady) {
-    Serial.printf("BEEP requested x%u (expander unavailable)\n", count);
-    return;
-  }
+#if BUZZER_PIN >= 0
   for (unsigned int i = 0; i < count; ++i) {
-    setExpanderBit(PCF_BUZZER_BIT, true);
+    tone(BUZZER_PIN, 1800, onMs);
     delay(onMs);
-    setExpanderBit(PCF_BUZZER_BIT, false);
+    noTone(BUZZER_PIN);
     if (i + 1 < count) delay(offMs);
   }
+#else
+  Serial.printf("BEEP requested x%u (BUZZER_PIN disabled)\n", count);
+#endif
 }
 
 void closeBarrier() {
   if (servoReady) gateServo.write(SERVO_CLOSED_ANGLE);
-  if (expanderReady) setExpanderBit(PCF_STATUS_LED_BIT, false);
+  if (expanderReady) setStatusLed(false);
   Serial.println("BARRIER: CLOSED");
 }
 
@@ -136,7 +144,7 @@ bool openBarrier() {
     return false;
   }
   // Confirm the expander write before actuating the barrier.
-  if (!setExpanderBit(PCF_STATUS_LED_BIT, true)) {
+  if (!setStatusLed(true)) {
     Serial.println("BARRIER: OPEN denied; status/IR expander write failed");
     return false;
   }

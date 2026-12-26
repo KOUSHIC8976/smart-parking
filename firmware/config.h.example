@@ -1,20 +1,20 @@
 #pragma once
 
-// Copy to config.h and replace every placeholder before compiling.
-// Never commit config.h: it contains Wi-Fi credentials and the gate device key.
-#define WIFI_SSID       "REPLACE_WITH_WIFI_NAME"
-#define WIFI_PASSWORD   "REPLACE_WITH_WIFI_PASSWORD"
-#define GATE_DEVICE_KEY "REPLACE_WITH_LONG_RANDOM_DEVICE_KEY"
+// Copy this file to config.h separately for each gate.
+// Keep credentials out of Git. Both ESP32-CAM boards join the same router.
+#define WIFI_SSID       "YOUR_ROUTER_SSID"
+#define WIFI_PASSWORD   "YOUR_ROUTER_PASSWORD"
+#define GATE_DEVICE_KEY "SAME_VALUE_AS_DOCKER_ENV_GUEST_DEVICE_KEY"
 
-// Required only when GATE_SCAN_URL uses HTTPS. Replace nullptr with the trusted
-// root CA PEM string for the Functions endpoint. Never use setInsecure() in production.
-#define GATE_ROOT_CA_CERT nullptr
-
-// Example emulator URL on the cloud lead laptop:
-// http://192.168.1.20:5001/smart-parking-demo/asia-south1/gateScan
-// For deployment:
-// https://asia-south1-YOUR_PROJECT_ID.cloudfunctions.net/gateScan
+// Local development uses HTTP only on a trusted private LAN.
+// Replace 192.168.1.20 with the laptop's current IPv4 address.
+// Docker must publish Functions port 5001 on 0.0.0.0 and Windows Firewall
+// must permit TCP 5001 from the private LAN.
 #define GATE_SCAN_URL "http://192.168.1.20:5001/smart-parking-demo/asia-south1/gateScan"
 
-// Set this firmware build for the physical gate where this ESP32-CAM is installed.
-#define GATE_TYPE "entry"  // Change to "exit" for the exit gate.
+// gateScan authenticates with X-Device-Key and expects {gate, qr}.
+#define GATE_TYPE "entry"  // Set to "exit" for GATE 02.
+
+// Not used for the HTTP emulator endpoint. For HTTPS deployments, provide
+// the trusted root CA PEM and never disable certificate verification.
+#define GATE_ROOT_CA_CERT nullptr

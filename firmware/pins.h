@@ -1,9 +1,9 @@
 #pragma once
 
 // AI-Thinker ESP32-CAM proposal for this project.
-// GPIO13/14 are also microSD pins: do not use the microSD socket while this
-// I2C wiring is connected. GPIO2 is a strapping/SD pin; disconnect servo signal
-// during flashing and make sure the servo board cannot pull it HIGH at reset.
+// GPIO13/14 are used as I2C and overlap microSD pins; do not use the SD socket.
+// GPIO2 is a strapping/SD pin. Disconnect the servo signal during flashing and
+// confirm the servo driver does not pull GPIO2 high during reset.
 #define I2C_SDA_PIN 13
 #define I2C_SCL_PIN 14
 
@@ -18,14 +18,15 @@
 #define LCD_COLUMNS 16
 #define LCD_ROWS 2
 
-// PCF8574 P0 is used as an input. P1 drives an ACTIVE buzzer through BC547B;
-// P2 drives the status LED through its current-limiting resistor.
+// PCF8574 P0 is an input (kept HIGH/released), P1 drives an active buzzer
+// through BC547B, and P2 drives the status LED through a current-limiting resistor.
 #define PCF_IR_BIT 0
 #define PCF_BUZZER_BIT 1
 #define PCF_STATUS_LED_BIT 2
+
+// Change to 0 only if bench testing proves your IR sensor output is active HIGH.
 #define VEHICLE_SENSOR_ACTIVE_LOW 1
+#define IR_DEBOUNCE_MS 50UL
 
-// Gate closes after beam-break then beam-clear, or after this safety limit.
+// Beam-break -> beam-clear closes barrier; 10 s maximum open fallback.
 #define VEHICLE_WAIT_MS 10000UL
-
-// Active buzzer only. A passive piezo needs a PWM-capable transistor drive.

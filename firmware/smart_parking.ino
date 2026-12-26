@@ -264,14 +264,26 @@ void qrReaderTask(void *parameter) {
   char tokenBuffer[25];
   for (;;) {
     if (cameraReady && qrReader.receiveQrCode(&qrCodeData, 100) && qrCodeData.valid) {
-      const char *payload = reinterpret_cast<const char *>(qrCodeData.payload);
-      if (validParkingToken(payload)) {
-        memcpy(tokenBuffer, payload, 24);
+      // Use payloadLen: the decoder returns a fixed byte buffer and its
+      // explicit decoded length. Do not call strlen() on that buffer.
+      const int payloadLength = qrCodeData.payloadLen;
+      bool valid = (payloadLength == 24);
+      if (valid) {
+        for (int i = 0; i < payloadLength; ++i) {
+          if (!isalnum(static_cast<unsigned char>(qrCodeData.payload[i]))) {
+            valid = false;
+            break;
+          }
+        }
+      }
+
+      if (valid) {
+        memcpy(tokenBuffer, qrCodeData.payload, 24);
         tokenBuffer[24] = '\0';
         xQueueOverwrite(qrQueue, tokenBuffer);
       } else {
-        Serial.printf("QR ignored: expected 24 alphanumeric characters; got: %s\n",
-                      payload ? payload : "(null)");
+        Serial.printf("QR ignored: expected 24 alphanumeric characters; decoded length=%d\n",
+                      payloadLength);
       }
     }
     vTaskDelay(pdMS_TO_TICKS(50));
@@ -366,7 +378,13 @@ void setup() {
     while (true) delay(1000);
   }
 
-  qrReader.setup();
+  const QRCodeReaderSetupErr cameraSetup = qrReader.setup();
+  if (cameraSetup != SETUP_OK) {
+    Serial.printf("Camera/QR setup failed: %d\n", static_cast<int>(cameraSetup));
+    showLCD("Camera error", "Check PSRAM");
+    closeBarrier();
+    while (true) delay(1000);
+  }
   qrReader.beginOnCore(1);
   cameraReady = true;
   xTaskCreatePinnedToCore(qrReaderTask, "qrReaderTask", 5 * 1024,

@@ -63,7 +63,12 @@ second esp_camera_fb_get() loop.
 
 ## Peripheral assumptions to verify
 
-The current mapping is a proposal based on the project list/photo:
+The current mapping is a proposal based on the project list/photo.
+
+The ESP32QRCodeReader library requires PSRAM and documents testing with OV2640.
+The project component list mentions OV5640; confirm the actual camera sensor PID.
+If the installed module is OV5640, camera/decoder compatibility remains unverified
+until the QR scanner is tested on that exact module.
 - GPIO13 SDA, GPIO14 SCL; these are microSD pins on AI Thinker ESP32-CAM.
   Do not use the microSD socket at the same time.
 - PCF8574-compatible I2C expander 0x26; P0 = IR input and P2 = active-low

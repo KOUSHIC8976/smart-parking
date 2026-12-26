@@ -355,6 +355,11 @@ void setup() {
   Serial.println("\nSmart Parking Gate booting");
   Serial.printf("Gate type: %s\n", GATE_TYPE);
 
+#if BUZZER_PIN >= 0
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+#endif
+
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.setClock(100000);
 

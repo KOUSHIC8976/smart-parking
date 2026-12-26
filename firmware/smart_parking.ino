@@ -38,14 +38,69 @@ struct GateReply {
 
 enum GateState { Idle, WaitingCloud, WaitingForVehicle, Closing };
 GateState gateState = Idle;
+
 bool cameraReady = false;
 bool servoReady = false;
+bool expanderReady = false;
 bool wifiWasConnected = false;
+
+uint8_t pcfOutputLatch = (1U << PCF_IR_BIT); // quasi-bidirectional input must be HIGH
 bool vehicleBeamBroken = false;
+bool stableBeamBroken = false;
+bool lastRawBeamBroken = false;
+unsigned long beamChangedAt = 0;
 unsigned long vehicleOpenedAt = 0;
 unsigned long wifiRetryAt = 0;
 uint8_t wifiRetryIndex = 0;
+
 const uint32_t wifiRetryMs[] = {1000, 2000, 4000, 8000, 16000, 30000};
+
+bool writeExpander() {
+  if (!expanderReady) return false;
+  Wire.beginTransmission(PCF8574_ADDRESS);
+  Wire.write(pcfOutputLatch);
+  const uint8_t error = Wire.endTransmission();
+  if (error != 0) {
+    expanderReady = false;
+    Serial.printf("PCF8574 write failed, I2C error=%u\n", error);
+    return false;
+  }
+  return true;
+}
+
+bool setExpanderBit(uint8_t bit, bool high) {
+  if (bit > 7 || !expanderReady) return false;
+  if (high) pcfOutputLatch |= (1U << bit);
+  else pcfOutputLatch &= ~(1U << bit);
+  return writeExpander();
+}
+
+bool readVehicleSensor(bool &beamBroken) {
+  if (!expanderReady) return false;
+
+  // Keep the PCF8574 quasi-bidirectional input released HIGH before reading.
+  pcfOutputLatch |= (1U << PCF_IR_BIT);
+  if (!writeExpander()) return false;
+
+  Wire.requestFrom((uint8_t)PCF8574_ADDRESS, (uint8_t)1);
+  if (Wire.available() < 1) {
+    Serial.println("PCF8574 read failed");
+    expanderReady = false;
+    return false;
+  }
+  const uint8_t portValue = Wire.read();
+#if VEHICLE_SENSOR_ACTIVE_LOW
+  beamBroken = (portValue & (1U << PCF_IR_BIT)) == 0;
+#else
+  beamBroken = (portValue & (1U << PCF_IR_BIT)) != 0;
+#endif
+  return true;
+}
+
+bool i2cDevicePresent(uint8_t address) {
+  Wire.beginTransmission(address);
+  return Wire.endTransmission() == 0;
+}
 
 void showLCD(const String &line1, const String &line2) {
   Serial.printf("LCD: %-16s | %-16s\n", line1.c_str(), line2.c_str());
@@ -56,40 +111,34 @@ void showLCD(const String &line1, const String &line2) {
   lcd.print(line2.substring(0, LCD_COLUMNS));
 }
 
-void beep(unsigned int frequency = 1800, unsigned int durationMs = 120) {
-#if BUZZER_PIN >= 0
-  tone(BUZZER_PIN, frequency, durationMs);
-#endif
-  Serial.printf("BEEP: %u Hz for %u ms\n", frequency, durationMs);
+void beep(unsigned int count = 1, unsigned int onMs = 90, unsigned int offMs = 80) {
+  if (!expanderReady) {
+    Serial.printf("BEEP requested x%u (expander unavailable)\n", count);
+    return;
+  }
+  for (unsigned int i = 0; i < count; ++i) {
+    setExpanderBit(PCF_BUZZER_BIT, true);
+    delay(onMs);
+    setExpanderBit(PCF_BUZZER_BIT, false);
+    if (i + 1 < count) delay(offMs);
+  }
 }
 
 void closeBarrier() {
   if (servoReady) gateServo.write(SERVO_CLOSED_ANGLE);
-#if STATUS_LED_PIN >= 0
-  digitalWrite(STATUS_LED_PIN, LOW);
-#endif
+  if (expanderReady) setExpanderBit(PCF_STATUS_LED_BIT, false);
   Serial.println("BARRIER: CLOSED");
 }
 
-void openBarrier() {
-  if (!servoReady) {
-    Serial.println("ERROR: servo is not configured; refusing to report physical opening");
-    return;
+bool openBarrier() {
+  if (!servoReady || !expanderReady) {
+    Serial.println("BARRIER: OPEN denied locally; servo/expander not ready");
+    return false;
   }
   gateServo.write(SERVO_OPEN_ANGLE);
-#if STATUS_LED_PIN >= 0
-  digitalWrite(STATUS_LED_PIN, HIGH);
-#endif
+  setExpanderBit(PCF_STATUS_LED_BIT, true);
   Serial.println("BARRIER: OPEN");
-}
-
-bool readBeamBroken() {
-#if VEHICLE_SENSOR_PIN >= 0
-  const int raw = digitalRead(VEHICLE_SENSOR_PIN);
-  return VEHICLE_SENSOR_ACTIVE_LOW ? (raw == LOW) : (raw == HIGH);
-#else
-  return false;
-#endif
+  return true;
 }
 
 void startWifi() {
@@ -106,10 +155,11 @@ void maintainWifi() {
   if (WiFi.status() == WL_CONNECTED) {
     if (!wifiWasConnected) {
       wifiWasConnected = true;
-      Serial.print("Wi-Fi connected. IP: ");
+      wifiRetryIndex = 0;
+      Serial.print("Wi-Fi connected. ESP32 IP: ");
       Serial.println(WiFi.localIP());
       showLCD("Online", "Gate ready");
-      beep(2200, 80);
+      beep(1, 70, 0);
     }
     return;
   }
@@ -118,7 +168,7 @@ void maintainWifi() {
     wifiWasConnected = false;
     closeBarrier();
     showLCD("Offline", "Barrier locked");
-    beep(500, 250);
+    beep(2, 100, 100);
     wifiRetryIndex = 0;
     wifiRetryAt = 0;
   }
@@ -230,9 +280,17 @@ void qrReaderTask(void *parameter) {
 
 void handleToken(const char *token) {
   if (gateState != Idle) return;
+
+  // Do not consume a one-time token unless the local safety hardware is ready.
+  if (!servoReady || !expanderReady) {
+    showLCD("Hardware fault", "Gate locked");
+    beep(3, 160, 100);
+    Serial.println("Scan blocked: servo or PCF8574 unavailable");
+    return;
+  }
   if (WiFi.status() != WL_CONNECTED) {
     showLCD("Offline", "Barrier locked");
-    beep(500, 250);
+    beep(2, 120, 100);
     return;
   }
 
@@ -240,24 +298,29 @@ void handleToken(const char *token) {
   showLCD("QR detected", "Checking PC...");
   const GateReply reply = sendScan(String(GATE_TYPE), String(token));
 
-  // Fail closed: no open unless PC returns a complete positive authorization.
+  // Only a complete positive backend response can actuate the barrier.
   if (reply.ok && reply.open) {
-    if (!servoReady) {
-      showLCD("Hardware error", "Servo unavailable");
-      beep(400, 500);
+    if (!openBarrier()) {
+      showLCD("Hardware fault", "Gate locked");
       gateState = Idle;
       return;
     }
-    openBarrier();
+
     showLCD("ACCESS GRANTED", reply.slot.length() ? "SLOT " + reply.slot : "Proceed");
-    beep(2400, 100);
+    beep(1, 120, 0);
     vehicleBeamBroken = false;
+    bool initialBeam = false;
+    if (readVehicleSensor(initialBeam)) {
+      stableBeamBroken = initialBeam;
+      lastRawBeamBroken = initialBeam;
+      beamChangedAt = millis();
+    }
     vehicleOpenedAt = millis();
     gateState = WaitingForVehicle;
   } else {
     closeBarrier();
     showLCD("ACCESS DENIED", reply.message);
-    beep(450, 300);
+    beep(2, 180, 100);
     gateState = Idle;
   }
 }
@@ -269,18 +332,26 @@ void setup() {
   Serial.printf("Gate type: %s\n", GATE_TYPE);
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
-  lcd.init();
-  lcd.backlight();
+  Wire.setClock(100000);
 
-#if BUZZER_PIN >= 0
-  pinMode(BUZZER_PIN, OUTPUT);
-#endif
-#if STATUS_LED_PIN >= 0
-  pinMode(STATUS_LED_PIN, OUTPUT);
-#endif
-#if VEHICLE_SENSOR_PIN >= 0
-  pinMode(VEHICLE_SENSOR_PIN, INPUT_PULLUP);
-#endif
+  const bool lcdPresent = i2cDevicePresent(LCD_I2C_ADDRESS);
+  const bool expanderPresent = i2cDevicePresent(PCF8574_ADDRESS);
+
+  if (expanderPresent) {
+    Wire.beginTransmission(PCF8574_ADDRESS);
+    Wire.write(pcfOutputLatch);
+    expanderReady = Wire.endTransmission() == 0;
+  }
+  if (lcdPresent) {
+    lcd.init();
+    lcd.backlight();
+  } else {
+    Serial.printf("WARNING: LCD not detected at 0x%02X\n", LCD_I2C_ADDRESS);
+  }
+  if (!expanderReady) {
+    Serial.printf("WARNING: PCF8574 not detected at 0x%02X\n", PCF8574_ADDRESS);
+  }
+
 #if SERVO_PIN >= 0
   gateServo.setPeriodHertz(50);
   servoReady = gateServo.attach(SERVO_PIN, 500, 2400);
@@ -288,6 +359,7 @@ void setup() {
 
   closeBarrier();
   showLCD("Starting", "QR camera...");
+
   qrQueue = xQueueCreate(1, 25);
   if (!qrQueue) {
     showLCD("FATAL ERROR", "QR queue");
@@ -300,7 +372,14 @@ void setup() {
   xTaskCreatePinnedToCore(qrReaderTask, "qrReaderTask", 5 * 1024,
                           nullptr, 4, nullptr, 0);
 
-  if (!servoReady) Serial.println("WARNING: SERVO_PIN unset; actuation disabled");
+  Serial.printf("Servo: %s | PCF8574: %s | LCD: %s\n",
+                servoReady ? "ready" : "NOT READY",
+                expanderReady ? "ready" : "NOT READY",
+                lcdPresent ? "detected" : "NOT DETECTED");
+  if (!servoReady || !expanderReady) {
+    showLCD("Hardware fault", "Gate locked");
+  }
+
   startWifi();
 }
 
@@ -310,21 +389,34 @@ void loop() {
   if (gateState == Idle) {
     char token[25] = {0};
     if (xQueueReceive(qrQueue, token, 0) == pdTRUE) {
-      Serial.printf("Decoded token: %s\n", token);
+      Serial.printf("Decoded 24-char token: %s\n", token);
       handleToken(token);
     }
   } else if (gateState == WaitingForVehicle) {
-    const bool beamBrokenNow = readBeamBroken();
-#if VEHICLE_SENSOR_PIN >= 0
-    if (beamBrokenNow) vehicleBeamBroken = true;
-    // Barrier closes after a complete beam-break followed by beam-clear.
-    if (vehicleBeamBroken && !beamBrokenNow) gateState = Closing;
-#else
-    (void)beamBrokenNow;
-#endif
-    if (millis() - vehicleOpenedAt >= VEHICLE_WAIT_MS) {
-      Serial.println("Vehicle passage safety timeout: closing barrier");
-      gateState = Closing;
+    bool rawBeamBroken = false;
+    if (!readVehicleSensor(rawBeamBroken)) {
+      closeBarrier();
+      showLCD("Sensor fault", "Gate locked");
+      gateState = Idle;
+    } else {
+      if (rawBeamBroken != lastRawBeamBroken) {
+        lastRawBeamBroken = rawBeamBroken;
+        beamChangedAt = millis();
+      }
+      // Debounce sensor transition before accepting beam-break / beam-clear.
+      if (millis() - beamChangedAt >= IR_DEBOUNCE_MS
+          && rawBeamBroken != stableBeamBroken) {
+        stableBeamBroken = rawBeamBroken;
+        if (stableBeamBroken) {
+          vehicleBeamBroken = true;
+        } else if (vehicleBeamBroken) {
+          gateState = Closing;
+        }
+      }
+      if (millis() - vehicleOpenedAt >= VEHICLE_WAIT_MS) {
+        Serial.println("Vehicle passage safety timeout: closing barrier");
+        gateState = Closing;
+      }
     }
   } else if (gateState == Closing) {
     closeBarrier();

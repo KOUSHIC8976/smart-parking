@@ -1,25 +1,28 @@
 import 'package:flutter/foundation.dart';
 
-/// Local-only Firebase Emulator Suite endpoints.
+/// Local Firebase Emulator Suite endpoints.
 ///
-/// The Docker/browser workflow uses 127.0.0.1 because the browser connects to
-/// ports published by Docker on the host machine. The Android Studio emulator
-/// uses 10.0.2.2. For a physical phone, set [usePhysicalDeviceHost] to true and
-/// update [physicalDeviceHost] to the development computer's LAN IPv4 address.
+/// When Flutter Web is opened from a phone at http://<laptop-lan-ip>:8081,
+/// Uri.base.host resolves to the laptop LAN IP so the browser connects back
+/// to the Docker-published emulator ports on that same laptop.
 class EmulatorConfig {
   EmulatorConfig._();
 
-  /// This project is intentionally emulator-only. Do not add a production
-  /// Firebase switch to this local demonstration build.
   static const bool useEmulators = true;
 
-  static const bool usePhysicalDeviceHost = false;
+  /// Android Studio emulator -> host loopback alias.
   static const String androidEmulatorHost = '10.0.2.2';
+
+  /// Set this to the laptop's LAN IPv4 address when running a native app on
+  /// a physical Android phone (not required for Flutter Web).
   static const String physicalDeviceHost = '192.168.1.20';
-  static const String webHost = '127.0.0.1';
+  static const bool usePhysicalDeviceHost = false;
 
   static String get host {
-    if (kIsWeb) return webHost;
+    if (kIsWeb) {
+      final browserHost = Uri.base.host;
+      return browserHost.isNotEmpty ? browserHost : '127.0.0.1';
+    }
     if (usePhysicalDeviceHost) return physicalDeviceHost;
     return androidEmulatorHost;
   }

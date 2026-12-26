@@ -373,17 +373,21 @@ exports.gateScan = functions.region(REGION).https.onRequest(async (req, res) => 
     return res.status(405).json(failure('Method not allowed'));
   }
 
-  const expectedKey = process.env.GATE_DEVICE_KEY || '';
-  const suppliedKey = req.get('X-Device-Key');
-  if (!deviceKeyMatches(suppliedKey, expectedKey)) {
-    return res.status(401).json(failure('Invalid device key'));
-  }
-
   const body = req.body || {};
   const gate = body.gate;
   const qr = body.qr;
   if (!['entry', 'exit'].includes(gate) || !validTokenText(qr)) {
     return res.status(400).json(failure('Invalid QR'));
+  }
+
+  // Prefer a unique credential per physical gate. GATE_DEVICE_KEY remains as
+  // a backward-compatible fallback for the browser gate simulator/older setups.
+  const expectedKey = gate === 'entry'
+    ? (process.env.ENTRY_GATE_DEVICE_KEY || process.env.GATE_DEVICE_KEY || '')
+    : (process.env.EXIT_GATE_DEVICE_KEY || process.env.GATE_DEVICE_KEY || '');
+  const suppliedKey = req.get('X-Device-Key');
+  if (!deviceKeyMatches(suppliedKey, expectedKey)) {
+    return res.status(401).json(failure('Invalid device key for this gate'));
   }
 
   try {

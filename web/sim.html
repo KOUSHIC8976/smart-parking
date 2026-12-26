@@ -18,8 +18,10 @@
 
     <section class="panel">
       <h2>Connection</h2>
-      <label for="device-key">Gate device key</label>
-      <input id="device-key" type="password" autocomplete="off" placeholder="Enter the emulator device key">
+      <label for="entry-device-key">Entry gate device key</label>
+      <input id="entry-device-key" type="password" autocomplete="off" placeholder="Entry ESP32 key">
+      <label for="exit-device-key">Exit gate device key</label>
+      <input id="exit-device-key" type="password" autocomplete="off" placeholder="Exit ESP32 key">
       <label class="toggle-row"><input id="offline-mode" type="checkbox"> Simulate offline mode (do not call cloud)</label>
       <p class="small muted">Development only. Do not publish the device key or this simulator as a public control panel.</p>
     </section>

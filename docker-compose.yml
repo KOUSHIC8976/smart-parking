@@ -9,7 +9,9 @@ services:
       GCLOUD_PROJECT: smart-parking-demo
       GCP_PROJECT: smart-parking-demo
       FIREBASE_CONFIG: '{"projectId":"smart-parking-demo"}'
-      GATE_DEVICE_KEY: ${GATE_DEVICE_KEY:-local-only-change-this-key}
+      GATE_DEVICE_KEY: ${GATE_DEVICE_KEY:-}
+      ENTRY_GATE_DEVICE_KEY: ${ENTRY_GATE_DEVICE_KEY:-}
+      EXIT_GATE_DEVICE_KEY: ${EXIT_GATE_DEVICE_KEY:-}
     command: >
       sh -c "npm install --prefix cloud/functions &&
       firebase emulators:start --project smart-parking-demo
@@ -21,11 +23,14 @@ services:
       - firebase_functions_node_modules:/workspace/cloud/functions/node_modules
       - ./docker/emulator-data:/workspace/docker/emulator-data
     ports:
+      # Emulator UI stays bound to the laptop only.
       - "127.0.0.1:4000:4000"
-      - "127.0.0.1:5000:5000"
-      - "127.0.0.1:5001:5001"
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:9099:9099"
+      # These services must be reachable by phones/ESP32 devices on the same
+      # trusted private LAN. Restrict them with Windows Firewall to that LAN.
+      - "0.0.0.0:5000:5000"
+      - "0.0.0.0:5001:5001"
+      - "0.0.0.0:8080:8080"
+      - "0.0.0.0:9099:9099"
     restart: unless-stopped
 
   employee-app:
@@ -36,7 +41,7 @@ services:
     depends_on:
       - firebase
     ports:
-      - "127.0.0.1:8081:80"
+      - "0.0.0.0:8081:80"
     restart: unless-stopped
 
 volumes:

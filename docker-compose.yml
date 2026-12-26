@@ -10,6 +10,8 @@ services:
       GCP_PROJECT: smart-parking-demo
       FIREBASE_CONFIG: '{"projectId":"smart-parking-demo"}'
       GATE_DEVICE_KEY: ${GATE_DEVICE_KEY:-local-only-change-this-key}
+      ENTRY_GATE_DEVICE_KEY: ${ENTRY_GATE_DEVICE_KEY:-}
+      EXIT_GATE_DEVICE_KEY: ${EXIT_GATE_DEVICE_KEY:-}
     command: >
       sh -c "npm install --prefix cloud/functions &&
       firebase emulators:start --project smart-parking-demo

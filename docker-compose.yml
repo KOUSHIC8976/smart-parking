@@ -9,7 +9,7 @@ services:
       GCLOUD_PROJECT: smart-parking-demo
       GCP_PROJECT: smart-parking-demo
       FIREBASE_CONFIG: '{"projectId":"smart-parking-demo"}'
-      GATE_DEVICE_KEY: ${GATE_DEVICE_KEY:-local-only-change-this-key}
+      GATE_DEVICE_KEY: ${GATE_DEVICE_KEY:-}
       ENTRY_GATE_DEVICE_KEY: ${ENTRY_GATE_DEVICE_KEY:-}
       EXIT_GATE_DEVICE_KEY: ${EXIT_GATE_DEVICE_KEY:-}
     command: >

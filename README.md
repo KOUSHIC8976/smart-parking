@@ -90,9 +90,11 @@ Use the same `firmware/smart_parking.ino` for both boards:
 - Keep the Entry key matched to `ENTRY_GATE_DEVICE_KEY` and the Exit key
   matched to `EXIT_GATE_DEVICE_KEY`.
 
-The pin mapping in `firmware/pins.h` is a bench-verification proposal, not a
-verified wiring guarantee. Confirm the expander IC, addresses, sensor polarity,
-I2C voltage and servo boot behavior before connecting the barrier hardware.
+The current pin proposal uses I2C GPIO13/14, servo GPIO2, buzzer transistor
+GPIO4, PCF8574 P0 for IR and P2 for active-low status LED. GPIO2 is a boot strap
+pin and GPIO4 is also the onboard flash LED. These are bench-verification
+assumptions, not a verified wiring guarantee. Confirm the expander IC,
+addresses, sensor polarity, I2C voltage and servo boot behavior before wiring.
 See `docs/esp32-docker-integration.md` for the integration and safety checklist.
 
 HTTP device-key traffic is plaintext on the LAN. Use only a trusted private

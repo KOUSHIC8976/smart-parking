@@ -30,9 +30,12 @@
 6. Allow TCP ports 5000, 5001, 8080, 8081, and 9099 on Windows Defender Firewall
    for the Private profile only. Do not expose these emulator ports to Public
    Wi-Fi or forward them on the router. Emulator UI port 4000 remains loopback-only.
-7. Check the Functions emulator locally:
+7. Optional Windows Firewall rule (run PowerShell as Administrator). This opens
+   only the required application/emulator ports on the Private profile:
+   New-NetFirewallRule -DisplayName "Smart Parking LAN" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5000,5001,8080,8081,9099 -Profile Private
+8. Check the Emulator UI locally:
    http://localhost:4000
-   Check the web app from a phone:
+   Check the employee app from a phone:
    http://<LAPTOP_LAN_IP>:8081
    Visitor Hosting:
    http://<LAPTOP_LAN_IP>:5000
